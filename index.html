@@ -245,5 +245,90 @@
 
     init();
   </script>
+
+<style>
+  .slot-past {
+    opacity: 0.42 !important;
+    filter: grayscale(35%);
+  }
+  .slot-now-header {
+    position: relative;
+    box-shadow: inset 0 3px 0 #38bdf8, inset 2px 0 0 #38bdf8, inset -2px 0 0 #38bdf8;
+    color: #38bdf8 !important;
+  }
+  .slot-now-header::after {
+    content: "ЗАРАЗ";
+    display: block;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #38bdf8;
+    margin-top: 2px;
+  }
+  .slot-now-cell {
+    box-shadow: inset 2px 0 0 #38bdf8, inset -2px 0 0 #38bdf8;
+  }
+  .slot-now-bottom {
+    box-shadow: inset 2px 0 0 #38bdf8, inset -2px 0 0 #38bdf8, inset 0 -3px 0 #38bdf8;
+  }
+</style>
+<script>
+(function() {
+  function applyTimeHighlight() {
+    const table = document.querySelector("table");
+    if (!table) return;
+
+    // Визначаємо, чи активна вкладка "Сьогодні"
+    const activeBtn = document.querySelector("button.active, button[aria-pressed='true'], .tab.active");
+    const isTomorrow = activeBtn && activeBtn.textContent.toLowerCase().includes("завтра");
+
+    const rows = Array.from(table.querySelectorAll("tr"));
+    rows.forEach(tr => {
+      Array.from(tr.children).forEach(cell => {
+        cell.classList.remove("slot-past", "slot-now-header", "slot-now-cell", "slot-now-bottom");
+      });
+    });
+
+    if (isTomorrow) return;
+
+    // Поточний час у Києві
+    const kyivNow = new Date(new Date().toLocaleString("en-US", { timeZone: "Europe/Kyiv" }));
+    const mins = kyivNow.getHours() * 60 + kyivNow.getMinutes();
+
+    // Слоти йдуть з 12:00 (720 хв) до 00:00 (1440 хв) по 30 хв -> індекси 0..23
+    // У таблиці колонка 0 — ім'я гравця, колонки 1..24 — слоти часу
+    let currentSlotIdx = -1;
+    if (mins >= 720 && mins < 1440) {
+      currentSlotIdx = Math.floor((mins - 720) / 30);
+    }
+
+    rows.forEach((tr, rIdx) => {
+      const cells = Array.from(tr.children);
+      for (let s = 0; s < 24; s++) {
+        const col = s + 1;
+        const cell = cells[col];
+        if (!cell) continue;
+
+        if (mins >= 1440 || (currentSlotIdx !== -1 && s < currentSlotIdx)) {
+          if (rIdx > 0) cell.classList.add("slot-past");
+        } else if (s === currentSlotIdx) {
+          if (rIdx === 0) cell.classList.add("slot-now-header");
+          else if (rIdx === rows.length - 1) cell.classList.add("slot-now-bottom");
+          else cell.classList.add("slot-now-cell");
+        }
+      }
+    });
+  }
+
+  const observer = new MutationObserver(() => applyTimeHighlight());
+  window.addEventListener("DOMContentLoaded", () => {
+    applyTimeHighlight();
+    const tbody = document.querySelector("tbody") || document.body;
+    observer.observe(tbody, { childList: true, subtree: true });
+    setInterval(applyTimeHighlight, 60000);
+  });
+})();
+</script>
 </body>
+
 </html>
