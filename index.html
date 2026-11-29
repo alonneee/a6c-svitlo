@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>A6C CS2 — Графік світла та праків</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --green: #238636;
+      --green-bright: #2ea043;
+      --red: #da3633;
+      --accent: #58a6ff;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 20px;
+      line-height: 1.5;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { font-size: 1.4rem; display: flex; align-items: center; gap: 10px; }
+    .badge {
+      font-size: 0.75rem;
+      background: #1f6feb33;
+      color: var(--accent);
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid #1f6feb66;
+    }
+    .updated { color: var(--muted); font-size: 0.85rem; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tab {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      transition: 0.15s;
+    }
+    .tab.active {
+      background: #1f6feb;
+      border-color: #1f6feb;
+      color: #fff;
+    }
+    .summary-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 18px;
+      margin-bottom: 20px;
+    }
+    .summary-title { font-size: 0.9rem; color: var(--muted); margin-bottom: 8px; }
+    .windows-list { display: flex; flex-wrap: wrap; gap: 8px; }
+    .win-pill {
+      background: #23863633;
+      border: 1px solid var(--green-bright);
+      color: #3fb950;
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    .win-none { color: #f85149; font-weight: 600; }
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    table { width: 100%; border-collapse: collapse; min-width: 920px; }
+    th, td {
+      border: 1px solid var(--border);
+      text-align: center;
+      padding: 8px 4px;
+      font-size: 0.8rem;
+    }
+    th { background: #1c2128; color: var(--muted); font-weight: 600; }
+    td.player-name {
+      text-align: left;
+      padding: 10px 14px;
+      font-weight: 700;
+      background: #161b22;
+      position: sticky;
+      left: 0;
+      z-index: 2;
+      min-width: 130px;
+    }
+    .player-sub { display: block; font-size: 0.7rem; color: var(--muted); font-weight: 400; }
+    .slot-on { background: rgba(46, 160, 67, 0.25); color: #3fb950; font-weight: 700; }
+    .slot-off { background: rgba(218, 54, 51, 0.25); color: #f85149; }
+    tr.total-row td { background: #1c2128; font-weight: 700; }
+    tr.total-row td.full-5 {
+      background: var(--green);
+      color: #fff;
+      box-shadow: inset 0 0 0 1px #3fb950;
+    }
+    .legend {
+      display: flex;
+      gap: 16px;
+      margin-top: 14px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .dot { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: middle; margin-right: 5px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>⚡ A6C CS2 — Графік світла <span class="badge">5/5 ПРАКИ</span></h1>
+      <div class="updated" id="updatedAt">Завантаження...</div>
+    </header>
+
+    <div class="tabs">
+      <button class="tab active" id="tabToday" onclick="switchDay('today')">Сьогодні</button>
+      <button class="tab" id="tabTomorrow" onclick="switchDay('tomorrow')">Завтра</button>
+    </div>
+
+    <div class="summary-box">
+      <div class="summary-title" id="summaryDate">Спільні вікна, коли світло є у всіх 5 гравців (12:00 – 00:00):</div>
+      <div class="windows-list" id="windowsList"></div>
+    </div>
+
+    <div class="table-wrap">
+      <table id="scheduleTable"></table>
+    </div>
+
+    <div class="legend">
+      <div><span class="dot" style="background:rgba(46,160,67,0.45)"></span>Світло є</div>
+      <div><span class="dot" style="background:rgba(218,54,51,0.45)"></span>Відключення</div>
+      <div><span class="dot" style="background:#238636"></span>5/5 Є збір</div>
+    </div>
+  </div>
+
+  <script>
+    const SLOTS = [
+      "12:00","12:30","13:00","13:30","14:00","14:30",
+      "15:00","15:30","16:00","16:30","17:00","17:30",
+      "18:00","18:30","19:00","19:30","20:00","20:30",
+      "21:00","21:30","22:00","22:30","23:00","23:30"
+    ];
+    const END_LABELS = [...SLOTS.slice(1), "00:00"];
+
+    const PLAYERS = [
+      { key: "dr1mer", name: "dr1mer", meta: "ІФ • Черга 2.2" },
+      { key: "num",    name: "num",    meta: "Київ обл • Черга 4.2" },
+      { key: "d1msk",  name: "d1msk",  meta: "Кропивницький • Черга 3.1" },
+      { key: "abetka", name: "abetka", meta: "Полтава • Черга 3.2" },
+      { key: "Stanee", name: "Stanee", meta: "Тернопіль • Черга 4.1" }
+    ];
+
+    let fullData = null;
+    let currentDay = "today";
+
+    async function init() {
+      const resp = await fetch("schedule.json?t=" + Date.now());
+      fullData = await resp.json();
+      document.getElementById("updatedAt").textContent = "Оновлено: " + fullData.updated_at;
+      document.getElementById("tabToday").textContent = `Сьогодні (${fullData.today.date})`;
+      document.getElementById("tabTomorrow").textContent = `Завтра (${fullData.tomorrow.date})`;
+      render();
+    }
+
+    function switchDay(day) {
+      currentDay = day;
+      document.getElementById("tabToday").classList.toggle("active", day === "today");
+      document.getElementById("tabTomorrow").classList.toggle("active", day === "tomorrow");
+      render();
+    }
+
+    function render() {
+      const dayObj = fullData[currentDay];
+      const winBox = document.getElementById("windowsList");
+      const table = document.getElementById("scheduleTable");
+
+      if (currentDay === "tomorrow" && !dayObj.available) {
+        winBox.innerHTML = `<span class="win-none">Графіки на завтра (${dayObj.date}) ще не опубліковані обленерго.</span>`;
+      } else {
+        const fullIdx = [];
+        for (let i = 0; i < 24; i++) {
+          const sum = PLAYERS.reduce((acc, p) => acc + (dayObj[p.key][i] || 0), 0);
+          if (sum === 5) fullIdx.push(i);
+        }
+        if (!fullIdx.length) {
+          winBox.innerHTML = `<span class="win-none">🔴 Спільних вікон 5/5 немає</span>`;
+        } else {
+          const ranges = [];
+          let s = fullIdx[0], prev = fullIdx[0];
+          for (let i = 1; i < fullIdx.length; i++) {
+            if (fullIdx[i] === prev + 1) prev = fullIdx[i];
+            else { ranges.push([s, prev + 1]); s = fullIdx[i]; prev = fullIdx[i]; }
+          }
+          ranges.push([s, prev + 1]);
+          winBox.innerHTML = ranges.map(([a, b]) => {
+            const hrs = (b - a) * 0.5;
+            return `<span class="win-pill">🟢 ${SLOTS[a]} – ${END_LABELS[b - 1]} (${hrs} год)</span>`;
+          }).join("");
+        }
+      }
+
+      let html = "<thead><tr><th>Гравець</th>";
+      for (let i = 0; i < 24; i++) {
+        html += `<th>${SLOTS[i]}</th>`;
+      }
+      html += "</tr></thead><tbody>";
+
+      for (const p of PLAYERS) {
+        html += `<tr><td class="player-name">${p.name}<span class="player-sub">${p.meta}</span></td>`;
+        for (let i = 0; i < 24; i++) {
+          const val = dayObj[p.key][i];
+          html += val === 1
+            ? `<td class="slot-on">✓</td>`
+            : `<td class="slot-off">✕</td>`;
+        }
+        html += "</tr>";
+      }
+
+      html += `<tr class="total-row"><td class="player-name">ЗБІР (із 5)</td>`;
+      for (let i = 0; i < 24; i++) {
+        const sum = PLAYERS.reduce((acc, p) => acc + (dayObj[p.key][i] || 0), 0);
+        html += `<td class="${sum === 5 ? "full-5" : ""}">${sum}/5</td>`;
+      }
+      html += "</tr></tbody>";
+      table.innerHTML = html;
+    }
+
+    init();
+  </script>
+</body>
+</html>
