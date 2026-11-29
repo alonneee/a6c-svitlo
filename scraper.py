@@ -122,7 +122,7 @@ async def parse_all_sites(today_str: str, tomorrow_str: str) -> tuple[dict, dict
         # 2. abetka (3.2) — Полтавська обл. (energy-ua.info)
         page = await context.new_page()
         try:
-            await page.goto("https://energy-ua.info/cherga/3-2", wait_until="domcontentloaded", timeout=30000)
+            await page.goto("https://energy-ua.info/cherga/3-2", wait_until="networkidle", timeout=35000)
             await page.wait_for_timeout(3000)
 
             async def extract_energy_ua(p_obj) -> list[int]:
@@ -198,39 +198,36 @@ async def parse_all_sites(today_str: str, tomorrow_str: str) -> tuple[dict, dict
             await page.wait_for_timeout(3000)
             inputs = page.locator("input[type='text']")
             if await inputs.count() >= 3:
-                # 1. Населений пункт
+                # 1. Населений пункт (react-select)
                 await inputs.nth(0).click()
-                await inputs.nth(0).fill("Тернопіль")
+                await page.keyboard.type("Тернопіль (Тернопільська ОТГ)", delay=40)
                 await page.wait_for_timeout(1200)
-                city_opt = page.locator("text=Тернопіль (Тернопільська ОТГ)").first
-                if await city_opt.is_visible():
-                    await city_opt.click()
+                opt_city = page.locator("[id^='react-select-'][id*='-option-']:has-text('Тернопільська ОТГ')").first
+                if await opt_city.count() > 0:
+                    await opt_city.click(force=True)
                 else:
-                    await page.keyboard.press("ArrowDown")
                     await page.keyboard.press("Enter")
                 await page.wait_for_timeout(1000)
 
                 # 2. Вулиця
                 await inputs.nth(1).click()
-                await inputs.nth(1).fill("Олександра Смакули")
+                await page.keyboard.type("Олександра Смакули", delay=40)
                 await page.wait_for_timeout(1200)
-                street_opt = page.locator("li:has-text('Смакули'), div[role='option']:has-text('Смакули')").first
-                if await street_opt.is_visible():
-                    await street_opt.click()
+                opt_street = page.locator("[id^='react-select-'][id*='-option-']:has-text('Смакули')").first
+                if await opt_street.count() > 0:
+                    await opt_street.click(force=True)
                 else:
-                    await page.keyboard.press("ArrowDown")
                     await page.keyboard.press("Enter")
                 await page.wait_for_timeout(1000)
 
                 # 3. Будинок
                 await inputs.nth(2).click()
-                await inputs.nth(2).fill("5")
+                await page.keyboard.type("5", delay=40)
                 await page.wait_for_timeout(1200)
-                house_opt = page.locator("li:has-text('5'), div[role='option']:has-text('5')").first
-                if await house_opt.is_visible():
-                    await house_opt.click()
+                opt_house = page.locator("[id^='react-select-'][id*='-option-']").first
+                if await opt_house.count() > 0:
+                    await opt_house.click(force=True)
                 else:
-                    await page.keyboard.press("ArrowDown")
                     await page.keyboard.press("Enter")
                 await page.wait_for_timeout(1000)
 
@@ -255,7 +252,6 @@ async def parse_all_sites(today_str: str, tomorrow_str: str) -> tuple[dict, dict
                     const card = cards.find(c => c.innerText && c.innerText.includes(targetDate));
                     if (!card) return null;
 
-                    // Беремо всі 24 годинні клітинки по порядку (0..23 -> 00:00..23:00)
                     const colorCells = Array.from(card.querySelectorAll('.queue-hour.color'));
                     if (colorCells.length < 24) return null;
 
@@ -417,4 +413,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())(venv)
+    asyncio.run(main())
