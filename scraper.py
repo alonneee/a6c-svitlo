@@ -70,7 +70,7 @@ def parse_d1msk_tg(today_str: str, tomorrow_str: str) -> tuple[list[int], list[i
 
 
 async def parse_alerts_energy(context, player_name: str, url: str) -> tuple[list[int], list[int], bool]:
-    """Спільний парсер для alerts.energy (num, abetka, Stanee)."""
+    """Парсер для alerts.energy (num, abetka та фолбек для Stanee)."""
     today_slots = [1] * 24
     tomorrow_slots = [1] * 24
     has_tomorrow = False
@@ -105,8 +105,336 @@ async def parse_alerts_energy(context, player_name: str, url: str) -> tuple[list
     return today_slots, tomorrow_slots, has_tomorrow
 
 
+async def select_toe_field(page, label_text: str, search_text: str, match_text: str):
+    """Клікає по видимому полю форми під лейблом на poweron.toe.com.ua і вибирає опцію."""
+    field_box = page.locator(f"xpath=//*[contains(normalize-space(text()), '{label_text}')]/following::div[contains(@class, 'control')][1]").first
+    await field_box.wait_for(state="visible", timeout=15000)
+    for _ in range(20):
+        if await field_box.get_attribute("aria-disabled") != "true":
+            break
+        await page.wait_for_timeout(500)
+    await field_box.click(force=True)
+    await page.wait_for_timeout(400)
+    await page.keyboard.type(search_text, delay=80)
+    await page.wait_for_timeout(1500)
+    opt = page.locator(f"[id*='-option-']:has-text('{match_text}'), [role='option']:has-text('{match_text}')").first
+    if await opt.count() > 0:
+        await opt.click(force=True)
+    else:
+        await page.keyboard.press("ArrowDown")
+        await page.keyboard.press("Enter")
+    await page.wait_for_timeout(1200)
+
+
+async def parse_stanee_official(context, today_str: str, tomorrow_str: str) -> tuple[list[int] | None, list[int] | None]:
+    """Парсить реальний стан світла напряму з офіційного сайту Тернопільобленерго."""
+    page = await context.new_page()
+    try:
+        await page.goto("https://poweron.toe.com.ua", wait_until="domcontentloaded", timeout=30000)
+        await page.wait_for_timeout(3000)
+
+        # Якщо адреса вже збережена в профілі/кеші браузера — одразу тиснемо Знайти
+        saved_card = page.locator("text=Олександра Смакули").first
+        if await saved_card.count() == 0:
+            await select_toe_field(page, "Населений пункт", "Тернопіль", "Тернопільська ОТГ")
+            await select_toe_field(page, "Вулиця", "Смакули", "Олександра Смакули")
+            await select_toe_field(page, "Будинок", "5", "5")
+
+        find_btn = page.locator("button:has-text('Знайти')").first
+        if await find_btn.is_visible():
+            await find_btn.click()
+            await page.wait_for_selector("text=Черга 4.1", timeout=12000)
+            await page.wait_for_timeout(1500)
+
+        parsed = await page.evaluate("""(params) => {
+            const { todayStr, tomorrowStr } = params;
+
+            function isDarkCell(el) {
+                if (!el) return false;
+                const bg = (el.style && el.style.backgroundColor) ? el.style.backgroundColor : window.getComputedStyle(el).backgroundColor;
+                return bg === 'rgb(31, 23, 85)' || bg === 'rgb(28, 22, 78)';
+            }
+
+            function parseBlock(dateText) {
+                const allBlocks = Array.from(document.querySelectorAll('div, section'));
+                const candidates = allBlocks.filter(el =>
+                    el.innerText &&
+                    el.innerText.includes(dateText) &&
+                    el.innerText.includes('Черга 4.1') &&
+                    el.querySelectorAll('.queue-hour.color').length === 24
+                );
+                const container = candidates[candidates.length - 1];
+                if (!container) return null;
+
+                const cells = Array.from(container.querySelectorAll('.queue-hour.color'));
+                const slots = new Array(24).fill(1);
+                for (let h = 12; h <= 23; h++) {
+                    const cell = cells[h];
+                    if (!cell) continue;
+                    const s00 = cell.querySelector('.queue-hour__half.s00');
+                    const s30 = cell.querySelector('.queue-hour__half.s30');
+                    const hasOffIcon = Boolean(cell.querySelector('img[src*="light-off"], img[alt*="light-off"]'));
+                    const i1 = (h - 12) * 2;
+                    const i2 = i1 + 1;
+                    if (isDarkCell(s00)) slots[i1] = 0;
+                    if (isDarkCell(s30)) slots[i2] = 0;
+                    if (hasOffIcon && slots[i1] === 1 && slots[i2] === 1) {
+                        slots[i1] = 0;
+                        slots[i2] = 0;
+                    }
+                }
+                return slots;
+            }
+
+            return {
+                today: parseBlock(todayStr),
+                tomorrow: parseBlock(tomorrowStr)
+            };
+        }""", {"todayStr": today_str, "tomorrowStr": tomorrow_str})
+
+        return parsed.get("today"), parsed.get("tomorrow")
+    except Exception as e:
+        print(f"[WARN] Stanee official site failed: {e}")
+        return None, None
+    finally:
+        await page.close()
+
+
 async def parse_all_sites(today_str: str, tomorrow_str: str) -> tuple[dict, dict, bool]:
-    """Збирає дані з усіх 4 сайтів напряму через DOM/текст у Playwright."""
+    """Збирає найактуальніші дані з усіх сайтів."""
+    today_res = {"dr1mer": [1]*24, "num": [1]*24, "abetka": [1]*24, "Stanee": [1]*24}
+    tomorrow_res = {"dr1mer": [1]*24, "num": [1]*24, "abetka": [1]*24, "Stanee": [1]*24}
+    tomorrow_flags = []
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(
+            headless=True,
+            args=["--disable-http2", "--disable-blink-features=AutomationControlled"],
+        )
+        context = await browser.new_context(
+            viewport={"width": 1280, "height": 1000},
+            locale="uk-UA",
+            timezone_id="Europe/Kyiv",
+            user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
+
+        # 1. num (4.2) — Київська обл.
+        num_t, num_tom, num_ok = await parse_alerts_energy(
+            context,
+            "num",
+            "https://alerts.energy/kyivska-oblast/brovarskij-rayon/barishivska-terytorialna-hromada/schedule/kyivska-oblast-oblenergo/4.2",
+        )
+        today_res["num"] = num_t
+        tomorrow_res["num"] = num_tom
+        if num_ok:
+            tomorrow_flags.append(True)
+
+        # 2. abetka (3.2) — Полтавська обл.
+        ab_cat << 'EOF' > scraper.py
+import os
+import re
+import json
+import asyncio
+import datetime
+from zoneinfo import ZoneInfo
+import requests
+from bs4 import BeautifulSoup
+from playwright.async_api import async_playwright
+
+KYIV_TZ = ZoneInfo("Europe/Kyiv")
+
+
+def intervals_to_slots(outage_intervals: list[tuple[str, str]]) -> list[int]:
+    """
+    Перетворює список інтервалів відключень [('13:30', '19:00'), ...]
+    у масив із 24 слотів (12:00 - 00:00 по 30 хв), де 1 = світло є, 0 = немає.
+    """
+    slots = [1] * 24
+
+    def to_minutes(t_str: str) -> int:
+        t_str = t_str.strip().replace(".", ":")
+        if ":" not in t_str:
+            h, m = int(t_str), 0
+        else:
+            h, m = map(int, t_str.split(":"))
+        return h * 60 + m
+
+    for start_s, end_s in outage_intervals:
+        try:
+            s_min = to_minutes(start_s)
+            e_min = to_minutes(end_s)
+            if e_min == 0:
+                e_min = 24 * 60
+            for idx in range(24):
+                slot_start = 12 * 60 + idx * 30
+                slot_end = slot_start + 30
+                if slot_start >= s_min and slot_end <= e_min:
+                    slots[idx] = 0
+        except Exception:
+            continue
+    return slots
+
+
+def parse_d1msk_tg(today_str: str, tomorrow_str: str) -> tuple[list[int], list[int], bool]:
+    """Парсить ТГК Кропивницького для Черги 3.1 на сьогодні та завтра."""
+    url = "https://t.me/s/SvitloKropyvnytskyiMisto"
+    resp = requests.get(url, timeout=20)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, "html.parser")
+    messages = soup.find_all("div", class_="tgme_widget_message_text")
+    posts = [m.get_text(separator="\n").strip() for m in messages[-10:]]
+
+    def find_for_date(date_s: str) -> list[tuple[str, str]] | None:
+        for post in reversed(posts):
+            if date_s in post and "Черга 3.1" in post:
+                m = re.search(r"Черга\s*3\.1:\s*([^\n]+)", post)
+                if m:
+                    raw = m.group(1)
+                    pairs = re.findall(r"(\d{1,2}(?::\d{2})?)\s*[-–—]+\s*(\d{1,2}(?::\d{2})?)", raw)
+                    return [(a, b) for a, b in pairs]
+        return None
+
+    today_intervals = find_for_date(today_str)
+    tomorrow_intervals = find_for_date(tomorrow_str)
+
+    today_slots = intervals_to_slots(today_intervals or [])
+    tomorrow_slots = intervals_to_slots(tomorrow_intervals or [])
+    return today_slots, tomorrow_slots, (tomorrow_intervals is not None)
+
+
+async def parse_alerts_energy(context, player_name: str, url: str) -> tuple[list[int], list[int], bool]:
+    """Парсер для alerts.energy (num, abetka та фолбек для Stanee)."""
+    today_slots = [1] * 24
+    tomorrow_slots = [1] * 24
+    has_tomorrow = False
+
+    page = await context.new_page()
+    try:
+        await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        await page.wait_for_timeout(3000)
+        body_text = await page.inner_text("body")
+        m_block = re.search(r"Інтервали відключень\s*([\s\S]{0,300})", body_text)
+        if m_block:
+            pairs = re.findall(r"(\d{2}:\d{2})\s*[-–—]+\s*(\d{2}:\d{2})", m_block.group(1))
+            today_slots = intervals_to_slots(pairs)
+        print(f"[OK] {player_name} today parsed: {sum(today_slots)}/24 online slots")
+
+        tomorrow_tab = page.locator("text=на завтра").first
+        if await tomorrow_tab.is_visible():
+            await tomorrow_tab.click()
+            await page.wait_for_timeout(1500)
+            t_text = await page.inner_text("body")
+            if "ще не опубліковано" not in t_text.lower():
+                m_t = re.search(r"Інтервали відключень\s*([\s\S]{0,300})", t_text)
+                if m_t:
+                    pairs_t = re.findall(r"(\d{2}:\d{2})\s*[-–—]+\s*(\d{2}:\d{2})", m_t.group(1))
+                    tomorrow_slots = intervals_to_slots(pairs_t)
+                    has_tomorrow = True
+    except Exception as e:
+        print(f"[WARN] {player_name} failed: {e}")
+    finally:
+        await page.close()
+
+    return today_slots, tomorrow_slots, has_tomorrow
+
+
+async def select_toe_field(page, label_text: str, search_text: str, match_text: str):
+    """Клікає по видимому полю форми під лейблом на poweron.toe.com.ua і вибирає опцію."""
+    field_box = page.locator(f"xpath=//*[contains(normalize-space(text()), '{label_text}')]/following::div[contains(@class, 'control')][1]").first
+    await field_box.wait_for(state="visible", timeout=15000)
+    for _ in range(20):
+        if await field_box.get_attribute("aria-disabled") != "true":
+            break
+        await page.wait_for_timeout(500)
+    await field_box.click(force=True)
+    await page.wait_for_timeout(400)
+    await page.keyboard.type(search_text, delay=80)
+    await page.wait_for_timeout(1500)
+    opt = page.locator(f"[id*='-option-']:has-text('{match_text}'), [role='option']:has-text('{match_text}')").first
+    if await opt.count() > 0:
+        await opt.click(force=True)
+    else:
+        await page.keyboard.press("ArrowDown")
+        await page.keyboard.press("Enter")
+    await page.wait_for_timeout(1200)
+
+
+async def parse_stanee_official(context, today_str: str, tomorrow_str: str) -> tuple[list[int] | None, list[int] | None]:
+    """Парсить реальний стан світла напряму з офіційного сайту Тернопільобленерго."""
+    page = await context.new_page()
+    try:
+        await page.goto("https://poweron.toe.com.ua", wait_until="domcontentloaded", timeout=30000)
+        await page.wait_for_timeout(3000)
+
+        # Якщо адреса вже збережена в профілі/кеші браузера — одразу тиснемо Знайти
+        saved_card = page.locator("text=Олександра Смакули").first
+        if await saved_card.count() == 0:
+            await select_toe_field(page, "Населений пункт", "Тернопіль", "Тернопільська ОТГ")
+            await select_toe_field(page, "Вулиця", "Смакули", "Олександра Смакули")
+            await select_toe_field(page, "Будинок", "5", "5")
+
+        find_btn = page.locator("button:has-text('Знайти')").first
+        if await find_btn.is_visible():
+            await find_btn.click()
+            await page.wait_for_selector("text=Черга 4.1", timeout=12000)
+            await page.wait_for_timeout(1500)
+
+        parsed = await page.evaluate("""(params) => {
+            const { todayStr, tomorrowStr } = params;
+
+            function isDarkCell(el) {
+                if (!el) return false;
+                const bg = (el.style && el.style.backgroundColor) ? el.style.backgroundColor : window.getComputedStyle(el).backgroundColor;
+                return bg === 'rgb(31, 23, 85)' || bg === 'rgb(28, 22, 78)';
+            }
+
+            function parseBlock(dateText) {
+                const allBlocks = Array.from(document.querySelectorAll('div, section'));
+                const candidates = allBlocks.filter(el =>
+                    el.innerText &&
+                    el.innerText.includes(dateText) &&
+                    el.innerText.includes('Черга 4.1') &&
+                    el.querySelectorAll('.queue-hour.color').length === 24
+                );
+                const container = candidates[candidates.length - 1];
+                if (!container) return null;
+
+                const cells = Array.from(container.querySelectorAll('.queue-hour.color'));
+                const slots = new Array(24).fill(1);
+                for (let h = 12; h <= 23; h++) {
+                    const cell = cells[h];
+                    if (!cell) continue;
+                    const s00 = cell.querySelector('.queue-hour__half.s00');
+                    const s30 = cell.querySelector('.queue-hour__half.s30');
+                    const hasOffIcon = Boolean(cell.querySelector('img[src*="light-off"], img[alt*="light-off"]'));
+                    const i1 = (h - 12) * 2;
+                    const i2 = i1 + 1;
+                    if (isDarkCell(s00)) slots[i1] = 0;
+                    if (isDarkCell(s30)) slots[i2] = 0;
+                    if (hasOffIcon && slots[i1] === 1 && slots[i2] === 1) {
+                        slots[i1] = 0;
+                        slots[i2] = 0;
+                    }
+                }
+                return slots;
+            }
+
+            return {
+                today: parseBlock(todayStr),
+                tomorrow: parseBlock(tomorrowStr)
+            };
+        }""", {"todayStr": today_str, "tomorrowStr": tomorrow_str})
+
+        return parsed.get("today"), parsed.get("tomorrow")
+    except Exception as e:
+        print(f"[WARN] Stanee official site failed: {e}")
+        return None, None
+    finally:
+        await page.close()
+
+
+async def parse_all_sites(today_str: str, tomorrow_str: str) -> tuple[dict, dict, bool]:
+    """Збирає найактуальніші дані з усіх сайтів."""
     today_res = {"dr1mer": [1]*24, "num": [1]*24, "abetka": [1]*24, "Stanee": [1]*24}
     tomorrow_res = {"dr1mer": [1]*24, "num": [1]*24, "abetka": [1]*24, "Stanee": [1]*24}
     tomorrow_flags = []
@@ -145,18 +473,26 @@ async def parse_all_sites(today_str: str, tomorrow_str: str) -> tuple[dict, dict
         if ab_ok:
             tomorrow_flags.append(True)
 
-        # 3. Stanee (4.1) — Тернопільська обл.
-        st_t, st_tom, st_ok = await parse_alerts_energy(
-            context,
-            "Stanee",
-            "https://alerts.energy/ternopilska-oblast/schedule/ternopilska-oblast-uz/4.1",
-        )
-        today_res["Stanee"] = st_t
-        tomorrow_res["Stanee"] = st_tom
-        if st_ok:
-            tomorrow_flags.append(True)
+        # 3. Stanee (4.1) — спочатку офіційний poweron.toe.com.ua (живий статус), якщо недоступний — alerts.energy
+        st_off_t, st_off_tom = await parse_stanee_official(context, today_str, tomorrow_str)
+        if st_off_t is not None:
+            today_res["Stanee"] = st_off_t
+            if st_off_tom is not None:
+                tomorrow_res["Stanee"] = st_off_tom
+                tomorrow_flags.append(True)
+            print(f"[OK] Stanee OFFICIAL today parsed: {sum(today_res['Stanee'])}/24 online slots")
+        else:
+            st_t, st_tom, st_ok = await parse_alerts_energy(
+                context,
+                "Stanee (fallback)",
+                "https://alerts.energy/ternopilska-oblast/schedule/ternopilska-oblast-uz/4.1",
+            )
+            today_res["Stanee"] = st_t
+            tomorrow_res["Stanee"] = st_tom
+            if st_ok:
+                tomorrow_flags.append(True)
 
-        # 4. dr1mer (2.2) — Прикарпаттяобленерго (svitlo.oe.if.ua)
+        # 4. dr1mer (2.2) — офіційний Прикарпаттяобленерго (svitlo.oe.if.ua)
         page = await context.new_page()
         try:
             await page.goto("https://svitlo.oe.if.ua", wait_until="domcontentloaded", timeout=30000)
