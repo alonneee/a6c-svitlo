@@ -130,8 +130,8 @@ async def parse_stanee_official(context, today_str: str, tomorrow_str: str) -> t
     """Парсить реальний стан світла напряму з офіційного сайту Тернопільобленерго."""
     page = await context.new_page()
     try:
-        await page.goto("https://poweron.toe.com.ua", wait_until="domcontentloaded", timeout=30000)
-        await page.wait_for_timeout(3000)
+        await page.goto("https://poweron.toe.com.ua", wait_until="domcontentloaded", timeout=45000)
+        await page.wait_for_timeout(5000)
 
         # Якщо адреса вже збережена в профілі/кеші браузера — одразу тиснемо Знайти
         saved_card = page.locator("text=Олександра Смакули").first
@@ -143,7 +143,7 @@ async def parse_stanee_official(context, today_str: str, tomorrow_str: str) -> t
         find_btn = page.locator("button:has-text('Знайти')").first
         if await find_btn.is_visible():
             await find_btn.click()
-            await page.wait_for_selector("text=Черга 4.1", timeout=12000)
+            await page.wait_for_selector("text=Черга 4.1", timeout=25000)
             await page.wait_for_timeout(1500)
 
         parsed = await page.evaluate("""(params) => {
@@ -363,8 +363,8 @@ async def parse_stanee_official(context, today_str: str, tomorrow_str: str) -> t
     """Парсить реальний стан світла напряму з офіційного сайту Тернопільобленерго."""
     page = await context.new_page()
     try:
-        await page.goto("https://poweron.toe.com.ua", wait_until="domcontentloaded", timeout=30000)
-        await page.wait_for_timeout(3000)
+        await page.goto("https://poweron.toe.com.ua", wait_until="domcontentloaded", timeout=45000)
+        await page.wait_for_timeout(5000)
 
         # Якщо адреса вже збережена в профілі/кеші браузера — одразу тиснемо Знайти
         saved_card = page.locator("text=Олександра Смакули").first
@@ -376,7 +376,7 @@ async def parse_stanee_official(context, today_str: str, tomorrow_str: str) -> t
         find_btn = page.locator("button:has-text('Знайти')").first
         if await find_btn.is_visible():
             await find_btn.click()
-            await page.wait_for_selector("text=Черга 4.1", timeout=12000)
+            await page.wait_for_selector("text=Черга 4.1", timeout=25000)
             await page.wait_for_timeout(1500)
 
         parsed = await page.evaluate("""(params) => {
@@ -655,7 +655,7 @@ async def main():
         send_notifications(new_payload)
         print("Schedule updated and notification sent.")
     else:
-        print("No changes detected.")
+        print("No schedule changes, timestamp updated.")
 
 
 if __name__ == "__main__":
