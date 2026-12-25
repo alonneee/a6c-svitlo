@@ -1,5 +1,5 @@
 {
-  "updated_at": "25.12.2026 18:16",
+  "updated_at": "25.12.2026 23:26",
   "today": {
     "date": "25.12.2026",
     "available": true,
@@ -136,7 +136,7 @@
   },
   "tomorrow": {
     "date": "26.12.2026",
-    "available": false,
+    "available": true,
     "dr1mer": [
       1,
       1,
